@@ -1,536 +1,367 @@
-# include <iostream>
-# include <fstream>
-# include <string>
-# include <vector>
-# include <algorithm>
-# include <stdexcept>
-# include <queue>
-# include <stack>
-# include <cctype>
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <climits>
+#include <cctype>
 using namespace std;
 
-string stripZeros(string s);
-int compareAbs(string a, string b);
+const long long INF = LLONG_MAX;
 
-string addAbs(string a, string b);
-string subAbs(string a, string b);
-string mulAbs(string a, string b);
-string divAbs(string a, string b);
-
-bool isUnaryOperator(const string& op);
-int precedence(const string& op);
-
-enum TokenType {
-    NUMBER,
-    OPERATOR,
-    LEFT_PAREN,
-    RIGHT_PAREN
+struct Edge {
+    long to;
+    long weight;
 };
 
-struct Token {
-    TokenType type;
-    string value;
+struct Node {
+    long long dist;
+    long vertex;
+};
 
-    Token() {}
-    Token(TokenType t, string v) {
-        type = t;
-        value = v;
+class Graph {
+public:
+    vector<string> names;
+    vector<long> cycleTime;
+    vector<vector<Edge>> adjacencyList;
+
+    Graph(long n) {
+        names.resize(n);
+        cycleTime.resize(n);
+        adjacencyList.resize(n);
     }
+
+    void addVertex(long index, string name, long time);
+    long findVertex(string name);
+    void addEdge(string from, string to, long weight);
+    void print();
+    void fprint(ofstream& fout);
 };
 
-class BigNum {
+class MinHeap {
 private:
-    string numerator;
-    string denominator;
-    bool isNegative;
+    Node* heap;
+    long heapSize;
+    long capacity;
 
-    void normalize() {
-        numerator = stripZeros(numerator);
-        denominator = stripZeros(denominator);
-        if (denominator == "0")
-            throw runtime_error("Error");
-        if (numerator == "0") { // when a number = 0: not negative, denominator = 1.
-            isNegative = false;
-            denominator = "1";
+    bool smaller(Node a, Node b) {
+        if (a.dist != b.dist) return a.dist < b.dist;
+        return a.vertex < b.vertex;
+    }
+
+    void swapNode(long i, long j) {
+        Node temp = heap[i];
+        heap[i] = heap[j];
+        heap[j] = temp;
+    }
+
+    void resize() {
+        long newCapacity = capacity * 2;
+        Node* newHeap = new Node[newCapacity];
+
+        for (long i = 0; i < heapSize; i++) {
+            newHeap[i] = heap[i];
+        }
+
+        delete[] heap;
+        heap = newHeap;
+        capacity = newCapacity;
+    }
+
+    void heapifyUp(long index) {
+        while (index > 0) {
+            long parent = (index - 1) / 2;
+
+            if (smaller(heap[index], heap[parent])) {
+                swapNode(index, parent);
+                index = parent;
+            } else {
+                break;
+            }
+        }
+    }
+
+    void heapifyDown(long index) {
+        while (true) {
+            long left = index * 2 + 1;
+            long right = index * 2 + 2;
+            long smallest = index;
+
+            if (left < heapSize && smaller(heap[left], heap[smallest])) {
+                smallest = left;
+            }
+
+            if (right < heapSize && smaller(heap[right], heap[smallest])) {
+                smallest = right;
+            }
+
+            if (smallest != index) {
+                swapNode(index, smallest);
+                index = smallest;
+            } else {
+                break;
+            }
         }
     }
 
 public:
-    BigNum() {
-        numerator = "0";
-        denominator = "1";
-        isNegative = false;
+    MinHeap(long initialCapacity = 16) {
+        capacity = initialCapacity;
+        heapSize = 0;
+        heap = new Node[capacity];
     }
 
-    BigNum(string integer) {
-        isNegative = false;
+    ~MinHeap() {
+        delete[] heap;
+    }
 
-        if (!integer.empty() && integer[0] == '-') {
-            isNegative = true;
-            integer = integer.substr(1);
+    bool empty() {
+        return heapSize == 0;
+    }
+
+    void push(Node node) {
+        if (heapSize == capacity) {
+            resize();
         }
 
-        numerator = integer.empty() ? "0" : integer;
-        denominator = "1";
-
-        normalize();
+        heap[heapSize] = node;
+        heapifyUp(heapSize);
+        heapSize++;
     }
 
-    BigNum(string n, string d, bool neg) {
-        numerator = n; denominator = d; isNegative = neg;
-        normalize();
+    Node top() {
+        return heap[0];
     }
 
-    BigNum operator-() const;
-    BigNum operator-(const BigNum& other) const;
-    BigNum operator+(const BigNum& other) const;
-    BigNum operator*(const BigNum& other) const;
-    BigNum operator/(const BigNum& other) const;
-    string format() const;
+    void pop() {
+        if (heapSize == 0) return;
+
+        heap[0] = heap[heapSize - 1];
+        heapSize--;
+
+        if (heapSize > 0) {
+            heapifyDown(0);
+        }
+    }
 };
 
-queue<Token> tokenize(const string& expression);
-queue<Token> toPostfix(queue<Token> tokens);
-BigNum evaluatePostfix(queue<Token> postfix);
-BigNum evaluateExpression(const string& expression);
+long long departTime(long long time, long cycle);
+string trim(string s);
+bool isNumber(string s);
+vector<string> split(string s, char delimiter);
+void dijkstra(const Graph& g, long source, long target, vector<long long>& distance, vector<long>& parent);
+string pathString(const Graph& g, long source, long target, const vector<long>& parent);
 
 int main(int argc, char* argv[]) {
     if (argc != 3) {
-        cout << "Usage: StudentID input_file output_file" << "\n";
+        cout << "Usage: ./StudentID tests.txt StudentID.txt" << endl;
         return 1;
     }
 
-    string inputFileName  = argv[1];  ifstream inputFile(inputFileName);
-    string outputFileName = argv[2];  ofstream outputFile(outputFileName);
+    ifstream fin(argv[1]);
+    ofstream fout(argv[2]);
 
-    if (!inputFile) {
-        cout << "Error: Could not open input file " << inputFileName << endl;
-        return 1;
-    }
-    if (!outputFile) {
-        cout << "Error: Could not open output file " << outputFileName << endl;
+    if (!fin) {
+        cout << "Cannot open input file." << "\n";
         return 1;
     }
 
+    if (!fout) {
+        cout << "Cannot open output file." << "\n";
+        return 1;
+    }
+
+    vector<string> lines;
     string line;
-    while (getline(inputFile, line)) {
-        if (line.empty()) {
-            continue;
-        }
-        try {
-            BigNum result = evaluateExpression(line);
-            cout << result.format() << "\n";
-            outputFile << result.format() << "\n";
-        } catch (const exception& error) {
-            cout << error.what() << "\n";
-            outputFile << error.what() << "\n";
+
+    while (getline(fin, line)) {
+        line = trim(line);
+        if (!line.empty()) {
+            lines.push_back(line);
         }
     }
 
-    inputFile.close();
-    outputFile.close();
-    return 0;
-}
+    long idx = 0;
+    long t = stol(lines[idx++]);
 
-string stripZeros(string s) {
-    int i = 0;
-    while (i + 1 < s.size() && s[i] == '0')
-        i++;
-    return s.substr(i);
-}
+    while (t--) {
+        long n = stol(lines[idx++]);
+        Graph g(n);
 
-int compareAbs(string a, string b) {
-    a = stripZeros(a);
-    b = stripZeros(b);
-    if (a.size() < b.size()) return -1;
-    if (a.size() > b.size()) return 1;
-    if (a == b) return 0;
-    if (a < b) return -1;
-    if (a > b) return 1;
-    return 0;
-}
+        for (long i = 0; i < n; i++) {
+            vector<string> parts = split(lines[idx++], ',');
 
-string addAbs(string a, string b) {
-    reverse(a.begin(), a.end());
-    reverse(b.begin(), b.end());
+            g.addVertex(i, parts[0], stol(parts[1]));
+        }
 
-    string result;
-    int n = max(a.size(), b.size());
-    int carry = 0;
+        while (idx < (long)lines.size() && !isNumber(lines[idx])) {
+            vector<string> parts = split(lines[idx++], ',');
 
-    for (int i = 0; i < n; i++) {
-        int digita = (i < a.size()) ? a[i] - '0' : 0;
-        int digitb = (i < b.size()) ? b[i] - '0' : 0;
-        int sum = digita + digitb + carry;
+            g.addEdge(parts[0], parts[1], stol(parts[2]));
+        }
 
-        result.push_back(char((sum % 10) + '0'));
-        carry = sum / 10;
-    }
-    if (carry > 0)
-        result.push_back(char(carry + '0'));
-    reverse(result.begin(), result.end());
-    return stripZeros(result);
-}
+        vector<long long> distance(n);
+        vector<long> parent(n);
 
-string subAbs(string a, string b) {
-    reverse(a.begin(), a.end());
-    reverse(b.begin(), b.end());
+        long source = g.findVertex("A");
+        long target = g.findVertex("G");
 
-    string result;
-    int borrow = 0;
-
-    for (int i = 0; i < a.size(); i++) {
-        int digita = (a[i] - '0') - borrow; 
-        int digitb = (i < b.size()) ? b[i] - '0' : 0;
-        if (digita < digitb) {
-            digita += 10;
-            borrow = 1;
+        if (source < 0 || target < 0) {
+            cout << -1 << "\n" << "No path\n";
+            fout << -1 << "\n" << "No path\n";
         } else {
-            borrow = 0;
-        }
-        result.push_back(char((digita - digitb) + '0'));
-    }
+            dijkstra(g, source, target, distance, parent);
 
-    reverse(result.begin(), result.end());
-    return stripZeros(result);
+            if (distance[target] == INF) {
+                cout << -1 << "\n" << "No path\n";
+                fout << -1 << "\n" << "No path\n";
+            } else {
+                string path = pathString(g, source, target, parent);
+                cout << distance[target] << "\n" << path << "\n";
+                fout << distance[target] << "\n" << path << "\n";
+            }
+        }
+    }
+    return 0;
 }
 
-string mulAbs(string a, string b) {
-    a = stripZeros(a);
-    b = stripZeros(b);
-    if (a == "0" || b == "0") return "0";
-
-    vector<int> result(a.size() + b.size(), 0);
-
-    for (int i = a.size() - 1; i >= 0; i--) 
-        for (int j = b.size() - 1; j >= 0; j--) {
-            int temp = (a[i] - '0') * (b[j] - '0') + result[i+j+1];
-            result[i+j+1] = temp % 10;
-            result[i+j] += temp / 10;
-        }
-    
-    string s; 
-    for (int i = 0; i < result.size(); i++) {
-        s.push_back(char('0' + result[i]));
-    }
-    return stripZeros(s);
+void Graph::addVertex(long index, string name, long time) {
+    names[index] = name;
+    cycleTime[index] = time;
 }
 
-string divAbs(string a, string b) {
-    a = stripZeros(a);
-    b = stripZeros(b);
+long Graph::findVertex(string name) {
+    for (long i = 0; i < (long)names.size(); i++) {
+        if (names[i] == name) {
+            return i;
+        }
+    }
+    return -1;
+}
 
-    if (b == "0") throw runtime_error("Error");
-    if (b == "1") return a;
-    if (compareAbs(a, b) == -1) return "0";
+void Graph::addEdge(string from, string to, long weight) {
+    long u = findVertex(from);
+    long v = findVertex(to);
 
-    string quotient;
-    string current = "0";
+    if (u < 0 || v < 0) return;
 
-    for (char c: a) {
-        if (current == "0") 
-            current = string(1, c);
-        else 
-            current.push_back(c);
+    adjacencyList[u].push_back({v, weight});
+    adjacencyList[v].push_back({u, weight});
+}
+
+void Graph::print() {
+    for (long i = 0; i < (long)adjacencyList.size(); i++) {
+        cout << names[i] << " with time = " << cycleTime[i] << ":  ";
+
+        for (long j = 0; j < (long)adjacencyList[i].size(); j++) {
+            cout << names[adjacencyList[i][j].to] << "," << adjacencyList[i][j].weight << "  ";
+        }
+
+        cout << "\n";
+    }
+}
+
+void Graph::fprint(ofstream& fout) {
+    for (long i = 0; i < (long)adjacencyList.size(); i++) {
+        fout << names[i] << " with time = " << cycleTime[i] << ":  ";
+
+        for (long j = 0; j < (long)adjacencyList[i].size(); j++) {
+            fout << names[adjacencyList[i][j].to] << "," << adjacencyList[i][j].weight << "  ";
+        }
+
+        fout << "\n";
+    }
+}
+
+long long departTime(long long time, long cycle) {
+    if (time <= 30) return time;
+    if (cycle <= 0) return time;
+    if (time % cycle == 0) return time;
+    return time + (cycle - (time % cycle));
+}
+
+string trim(string s) {
+    while (!s.empty() && isspace((unsigned char)s.front())) s.erase(s.begin());
+    while (!s.empty() && isspace((unsigned char)s.back())) s.pop_back();
+    return s;
+}
+
+bool isNumber(string s) {
+    s = trim(s);
+
+    if (s.empty()) return false;
+
+    for (char c : s) {
+        if (!isdigit(c)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+vector<string> split(string s, char delimiter) {
+    vector<string> result;
+    string part;
+    stringstream ss(s);
+
+    while (getline(ss, part, delimiter)) {
+        result.push_back(trim(part));
+    }
+
+    return result;
+}
+
+void dijkstra(const Graph& g, long source, long target, vector<long long>& distance, vector<long>& parent) {
+    long n = g.names.size();
+    vector<bool> inTree(n, false);
+
+    distance.assign(n, INF);
+    parent.assign(n, -1);
+    distance[source] = 0;
+
+    MinHeap pq(n + 5);
+    pq.push({0, source});
+
+    while (!pq.empty() && !inTree[target]) {
+        Node current = pq.top();
+        pq.pop();
+        long recent = current.vertex;
+
+        if (inTree[recent]) continue;
+        if (current.dist != distance[recent]) continue;
         
-        current = stripZeros(current);
-        int qDigit = 0;
+        inTree[recent] = true;
+        if (recent == target) break;
+        long long leaveTime = departTime(distance[recent], g.cycleTime[recent]);
 
-        for (int d = 9; d >= 0; d--) {
-            string product = mulAbs(b, to_string(d));
-            if (compareAbs(product, current) <= 0) {
-                qDigit = d;
-                current = subAbs(current, product);
-                break;
-            }
-        }
-        quotient.push_back(char(qDigit + '0'));
-    }
-    return stripZeros(quotient);
-}
-
-BigNum BigNum::operator-() const {
-    BigNum result = *this;
-    if (!(result.numerator == "0"))
-        result.isNegative = !result.isNegative;
-    return result;
-}
-
-BigNum BigNum::operator-(const BigNum& other) const {
-    return *this + (-other);
-}
-
-BigNum BigNum::operator+(const BigNum& other) const {
-    string left = mulAbs(numerator, other.denominator);
-    string right = mulAbs(other.numerator, denominator);
-    string newDenominator = mulAbs(denominator, other.denominator);
-
-    string newNumerator;
-    bool newNegative;
-
-    if (isNegative == other.isNegative) {
-        newNumerator = addAbs(left, right);
-        newNegative = isNegative;
-    } else {
-        int temp = compareAbs(left, right);
-        if (temp == 0) {
-            newNumerator = "0";
-            newNegative = false;
-        } else if (temp == 1) {
-            newNumerator = subAbs(left, right);
-            newNegative = isNegative;
-        } else {
-            newNumerator = subAbs(right, left);
-            newNegative = other.isNegative;
-        }
-    }
-    return BigNum(newNumerator, newDenominator, newNegative);
-}
-
-BigNum BigNum::operator*(const BigNum& other) const {
-    string newNumerator = mulAbs(numerator, other.numerator);
-    string newDenominator = mulAbs(denominator, other.denominator);
-    bool newNegative = (isNegative != other.isNegative);
-
-    return BigNum(newNumerator, newDenominator, newNegative);
-}
-
-BigNum BigNum::operator/(const BigNum& other) const {
-    if (other.numerator == "0") 
-        throw runtime_error("Error");
-
-    string newNumerator = mulAbs(numerator, other.denominator);
-    string newDenominator = mulAbs(denominator, other.numerator);
-    bool newNegative = (isNegative != other.isNegative);
-
-    return BigNum(newNumerator, newDenominator, newNegative);
-}
-
-string BigNum::format() const {
-    string temp = numerator;
-
-    if (temp != "0")
-        temp += "000";
-    
-    string thousandths = divAbs(temp, denominator);
-
-    char thirdDigit = thousandths.back();
-    string hundredths = thousandths.substr(0, thousandths.size() - 1);
-
-    if (hundredths.empty()) {
-        hundredths = "0";
-    }
-    if (thirdDigit >= '5') {
-        hundredths = addAbs(hundredths, "1");
-    }
-    hundredths = stripZeros(hundredths);
-
-    string whole, decimal;
-
-    if (hundredths.size() <= 2) {
-        whole = "0";
-        decimal = string(2 - hundredths.size(), '0') + hundredths;
-    } else {
-        whole = hundredths.substr(0, hundredths.size() - 2);
-        decimal = hundredths.substr(hundredths.size() - 2);
-    }
-
-    string result;
-    if (decimal == "00") {
-        result = whole;
-    } else if (decimal.back() == '0') {
-        decimal.pop_back();
-        result = whole + '.' + decimal;
-    } else {
-        result = whole + '.' + decimal;
-    }
-    if (isNegative && result != "0") {
-        result = '-' + result;
-    }
-    return result;
-}
-
-bool isUnaryOperator(const string& op) {
-    return (op == "+u" || op == "-u");
-}
-
-int precedence(const string& op) {
-    if (isUnaryOperator(op)) return 3;
-    if (op == "*" || op == "/") return 2;
-    if (op == "+" || op == "-") return 1;
-    return 0;
-}
-
-queue<Token> tokenize(const string& expression) {
-    int i = 0;
-    queue<Token> tokens;
-    bool nextOperand = true;
-
-    while (i < expression.size()) {
-        char c = static_cast<unsigned char>(expression[i]);
-        if (isspace(c)) {
-            i++;
-            continue;
-        } else if (isdigit(c)) {
-            if (!nextOperand)
-                throw runtime_error("Error");
-            string number;
-            while (i < expression.size() && isdigit(static_cast<unsigned char>(expression[i]))) {
-                number.push_back(expression[i]);
-                i++;
-            }
-            tokens.push(Token(NUMBER, number));
-            nextOperand = false;
-            continue;
-        } else if (c == '(') {
-            if (!nextOperand)
-                throw runtime_error("Error");
-            tokens.push(Token(LEFT_PAREN, "("));
-            nextOperand = true;
-            i++;
-            continue;
-        } else if (c == ')') {
-            if (nextOperand)
-                throw runtime_error("Error");
-            tokens.push(Token(RIGHT_PAREN, ")"));
-            nextOperand = false;
-            i++;
-            continue;
-        } else if (c == '*' || c == '/') {
-            if (nextOperand) 
-                throw runtime_error("Error");
-            tokens.push(Token(OPERATOR, string(1, c)));
-            nextOperand = true;
-            i++;
-            continue;
-        } else if (c == '+' || c == '-') {
-            if (nextOperand) {
-                string t;
-                if (c == '+') t = "+u";
-                else if (c == '-') t = "-u";
-                tokens.push(Token(OPERATOR, t));
-            } else {
-                tokens.push(Token(OPERATOR, string(1, c)));
-                nextOperand = true;
-            }
-            i++; 
-            continue;
-        } else {
-            throw runtime_error("Error");
-        }
-    }
-    if (tokens.empty()) 
-        throw runtime_error("Error");
-    if (nextOperand)
-        throw runtime_error("Error");
-    return tokens;
-}
-
-queue<Token> toPostfix(queue<Token> tokens) {
-    queue<Token> postfix;
-    stack<Token> operators;
-
-    while (!tokens.empty()) {
-        Token token = tokens.front();
-        tokens.pop();
-
-        if (token.type == NUMBER) {
-            postfix.push(token);
-        } else if (token.type == OPERATOR) {
-            while (!operators.empty() && operators.top().type == OPERATOR) {
-                string currentOp = token.value;
-                string topOp = operators.top().value;
-
-                if (!isUnaryOperator(currentOp) && precedence(currentOp) <= precedence(topOp)) {
-                    postfix.push(operators.top());
-                    operators.pop();
-                } else {
-                    break;
-                }
-            }
-            operators.push(token);
-        } else if (token.type == LEFT_PAREN) {
-            operators.push(token);
-        } else if (token.type == RIGHT_PAREN) {
-            bool foundLeftParen = false;
-
-            while (!operators.empty()) {
-                if (operators.top().type == LEFT_PAREN) {
-                    foundLeftParen = true;
-                    operators.pop();
-                    break;
-                }
-                postfix.push(operators.top());
-                operators.pop();
-            }
-            if (!foundLeftParen) {
-                throw runtime_error("Error");
+        for (Edge adj: g.adjacencyList[recent]) {
+            long u = adj.to;
+            if (!inTree[u] && leaveTime + adj.weight < distance[u]) {
+                distance[u] = leaveTime + adj.weight;
+                parent[u] = recent;
+                pq.push({distance[u], u});
             }
         }
     }
-
-    while (!operators.empty()) {
-        if (operators.top().type == LEFT_PAREN || operators.top().type == RIGHT_PAREN) {
-            throw runtime_error("Error");
-        }
-        postfix.push(operators.top());
-        operators.pop();
-    }
-
-    return postfix;
 }
 
-BigNum evaluatePostfix(queue<Token> postfix) {
-    stack<BigNum> num;
-    while (!postfix.empty()) {
-        Token token = postfix.front();
-        if (token.type == NUMBER) {
-            num.push(BigNum(token.value));
-        } else if (token.type == OPERATOR) {
-            if (token.value == "+u" || token.value == "-u") {
-                if (num.size() == 0)
-                    throw runtime_error("Error");
-                if (token.value == "-u") {
-                    BigNum temp = num.top();
-                    num.pop();
-                    num.push(-temp);
-                }
-            } else {
-                if (num.size() < 2)
-                    throw runtime_error("Error");
+string pathString(const Graph& g, long source, long target, const vector<long>& parent) {
+    vector<long> path;
 
-                BigNum temp1 = num.top();
-                num.pop();
-                BigNum temp2 = num.top();
-                num.pop();
+    long i = target;
+    path.push_back(target);
 
-                if (token.value == "+") {
-                    num.push(temp1 + temp2);
-                } else if (token.value == "-") {
-                    num.push(temp2 - temp1);
-                } else if (token.value == "*") {
-                    num.push(temp2 * temp1);
-                } else if (token.value == "/") {
-                    num.push(temp2 / temp1);
-                } else {
-                    throw runtime_error("Error");
-                }
-            }
-        } else {
-            throw runtime_error("Error");
-        }
-        postfix.pop();
-    }
-    if (num.size() != 1) {
-        throw runtime_error("Error");
+    while (i != source) {
+        i = parent[i];
+        path.push_back(i);
     }
 
-    return num.top();
-}
+    string output = "";
 
-BigNum evaluateExpression(const string& expression) {
-    queue<Token> tokens = tokenize(expression);
-    queue<Token> postfix = toPostfix(tokens);
-    BigNum result = evaluatePostfix(postfix);
-    return result;
+    for (long i = path.size() - 1; i >= 0; i--) {
+        output = output + g.names[path[i]] + " ";
+    }
+
+    return trim(output);
 }
